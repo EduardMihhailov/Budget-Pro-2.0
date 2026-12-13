@@ -83,6 +83,16 @@ if(!totals.length||totals.every(t=>Math.abs(t-calc)<=0.01))r.total=calc;
 r.inferred=inferred;
 return r;
 }
+function cropPaper(c){
+let s=Math.min(1,320/Math.max(c.width,c.height)),w=Math.round(c.width*s),h=Math.round(c.height*s),a=document.createElement('canvas');a.width=w;a.height=h;let g=a.getContext('2d');g.drawImage(c,0,0,w,h);let d=g.getImageData(0,0,w,h).data,mask=new Uint8Array(w*h),q=new Int32Array(w*h),best=null;
+for(let i=0;i<mask.length;i++){let r=d[i*4],v=d[i*4+1],b=d[i*4+2];mask[i]=Math.min(r,v,b)>145&&Math.max(r,v,b)-Math.min(r,v,b)<65?1:0;}
+for(let i=0;i<mask.length;i++){if(!mask[i])continue;let head=0,tail=1,l=w,t=h,r=0,b=0;q[0]=i;mask[i]=0;while(head<tail){let j=q[head++],x=j%w,y=Math.floor(j/w);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);for(let k of [x>0?j-1:-1,x<w-1?j+1:-1,y>0?j-w:-1,y<h-1?j+w:-1])if(k>=0&&mask[k]){mask[k]=0;q[tail++]=k;}}if(!best||tail>best.n)best={l,t,r,b,n:tail};}
+if(!best||best.n<w*h*.08||best.n/((best.r-best.l+1)*(best.b-best.t+1))<.55)return {canvas:c,found:false};
+let l=Math.max(0,Math.floor(best.l/s)-8),t=Math.max(0,Math.floor(best.t/s)-8),r=Math.min(c.width,Math.ceil((best.r+1)/s)+8),b=Math.min(c.height,Math.ceil((best.b+1)/s)+8);let out=document.createElement('canvas');out.width=r-l;out.height=b-t;out.getContext('2d').drawImage(c,l,t,r-l,b-t,0,0,out.width,out.height);return {canvas:out,found:true};}
+function region29(c,x,y,w,h){let a=document.createElement('canvas');a.width=Math.round(c.width*w);a.height=Math.round(c.height*h);a.getContext('2d').drawImage(c,c.width*x,c.height*y,c.width*w,c.height*h,0,0,a.width,a.height);return a;}
+function numeric29(text,dec){let re=new RegExp('(?:^|[^\\d,.])(\\d{1,3}[,.]\\d{'+dec+'})(?![\\d,.])','g');return [...new Set([...text.matchAll(re)].map(m=>num(m[1])).filter(v=>v>0&&v<500))];}
+function verified29(w,u,t){let matches=[];for(let a of w)for(let b of u)for(let c of t)if(Math.abs(Math.round(a*b*100)/100-c)<.005)matches.push({weight:a,unit:b,total:c});return matches.length===1?matches[0]:null;}
+
 async function ocr(file,receipt){
 if(!file)return;
 stop();
@@ -102,7 +112,9 @@ c.height=Math.round(img.height*scale);
 let ctx=c.getContext('2d');
 ctx.drawImage(img,0,0,c.width,c.height);
 worker=await Tesseract.createWorker('fin+eng',1);
-let results=[];
+let results=[],zones=null;
+let paper=receipt?{canvas:c,found:false}:cropPaper(c);
+c=paper.canvas;
 async function read(image,mode,rect){
 await worker.setParameters({tessedit_pageseg_mode:String(mode)});
 let r=await worker.recognize(image,rect?{rectangle:rect}:{});
@@ -127,12 +139,24 @@ stage='Повторное чтение текста';
 $('status').textContent=stage;
 await read(c,6);
 }
+if(!receipt&&paper.found&&c.width>c.height){
+let combined=results.map(d=>d.text).join('\n');
+if(/prisma/i.test(combined)){
+stage='Чтение отдельных полей Prisma';$('status').textContent=stage;
+let top=await read(region29(c,0,0,1,.31),6);
+await worker.setParameters({tessedit_char_whitelist:'0123456789,.',tessedit_pageseg_mode:'7'});
+let values=[];
+for(let rect of [[.72,.38,.26,.15],[.70,.52,.28,.13],[.65,.63,.33,.23]]){
+let d=(await worker.recognize(region29(c,...rect))).data;values.push(d.text||'');}
+zones={top:parseLabel(top.text),values,verified:verified29(numeric29(values[1],3),numeric29(values[0],2),numeric29(values[2],2))};
+}}
 if(tab!==1)return;
 let ranked=results.map(d=>{
 let p=parseLabel(d.text||'');
 return {d,p,score:d.confidence+(p.name?20:0)+(p.weight?15:0)+(p.unit?15:0)+(p.total!=null?20:0)};
 }).sort((a,b)=>b.score-a.score);
 let best=ranked[0],r=receipt?best.p:mergeLabelResults(ranked);
+if(zones){if(zones.top.name)r.name=zones.top.name;if(zones.top.store)r.store=zones.top.store;if(zones.verified)Object.assign(r,zones.verified);else {r.unit='';r.total=null;}}
 if(r.store)$('store').value=r.store;
 if(receipt){
 receiptPreview(best.d.text);
@@ -146,7 +170,7 @@ $('unitPrice').value=r.unit;
 $('amount').value=r.total==null?'':r.total.toFixed(2);
 $('qty').value=1;
 }
-$('status').textContent='Budget Pro 2.8\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 2.9\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
 }catch(e){
 if($('status'))$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
 }finally{
