@@ -7,7 +7,7 @@ function weighted(code){return /^2\d{12}$/.test(code)}
 function validEAN(code){return /^\d{13}$/.test(code)&&[...code].reduce((a,c,i)=>a+Number(c)*(i%2?3:1),0)%10===0}
 function productKey(code){return weighted(code)&&validEAN(code)?'w:'+code.slice(0,7):'b:'+code}
 function remember(r){if(!r.barcode||!r.name)return;db.products=db.products||{};db.products[productKey(r.barcode)]={name:r.name,cat:r.cat,store:r.store};}
-function shop(){return `<section><h2>${t(1)}</h2><button onclick="scan()">${t(26)}</button> <button onclick="stop()">${x(9)}</button><div id="camera"></div>${field(35,`<input id="barcode" inputmode="numeric" value="${esc(edit?.barcode)}">`)}<button onclick="lookup()">${t(34)}</button><button type="button" onclick="clearProduct()">CLEAR</button><p>${t(36)}</p><label>${x(0)}<input type="file" accept="image/*" capture="environment" onchange="ocr(this.files[0],false)"></label><label>${x(1)}<input type="file" accept="image/*" capture="environment" onchange="ocr(this.files[0],true)"></label><div id="status" role="status" style="white-space:pre-wrap"></div><div id="receipt"></div><label>${x(2)}<input id="weight" inputmode="decimal" value="${esc(edit?.weight)}"></label><label>${x(3)}<input id="unitPrice" inputmode="decimal" value="${esc(edit?.unitPrice)}"></label>${form(true)}</section><section><h2>${t(12)}</h2>${list(db.rows.filter(r=>r.shop))}</section>`}
+function shop(){return `<section><h2>${t(1)}</h2><button onclick="scan()">${t(26)}</button> <button onclick="stop()">${x(9)}</button><div id="camera"></div>${field(35,`<input id="barcode" inputmode="numeric" value="${esc(edit?.barcode)}">`)}<button onclick="lookup()">${t(34)}</button><button type="button" onclick="clearProduct()">CLEAR</button><p>${t(36)}</p><label>${x(0)}<input type="file" accept="image/*" capture="environment" onchange="ocr(this.files[0],false)"></label><label>${x(1)}<input type="file" accept="image/*" capture="environment" onchange="ocr(this.files[0],true)"></label><div id="status" role="status" style="white-space:pre-wrap"></div><div id="receipt"></div><label>${x(2)}<input id="weight" oninput="recalc30()" inputmode="decimal" value="${esc(edit?.weight)}"></label><label>${x(3)}<input id="unitPrice" oninput="recalc30()" inputmode="decimal" value="${esc(edit?.unitPrice)}"></label>${form(true)}</section><section><h2>${t(12)}</h2>${list(db.rows.filter(r=>r.shop))}</section>`}
 async function lookup(){let code=$('barcode').value.trim();if(!/^\d{8,14}$/.test(code))return;let known=db.products?.[productKey(code)];if(known){$('name').value=known.name;$('cat').value=known.cat;$('store').value=known.store||'';}if(weighted(code)){$('amount').value='';$('status').textContent=x(5);return}if(known){$('status').textContent=x(4);return}await oldLookup()}
 const num=s=>Number(String(s).replace(',','.'));
 function parseLabel(text){
@@ -50,6 +50,10 @@ function parseReceipt(text){let rows=[],total=null;for(let line of text.split(/\
 function receiptPreview(text){let r=parseReceipt(text);$('receipt').innerHTML=`<h2>${x(10)}</h2><p>${x(7)}: ${r.total==null?'—':money(r.total)}. ${x(8)}</p>`+r.rows.map((v,i)=>`<div class="panel"><input id="rn${i}" value="${esc(v.name)}"><input id="ra${i}" inputmode="decimal" value="${(v.amount/100).toFixed(2)}"><select id="rc${i}">${opts(cats(),v.cat)}</select><label><input id="rk${i}" type="checkbox" checked style="width:auto"> ${t(7)}</label></div>`).join('')+(r.rows.length?`<button onclick="commitReceipt(${r.rows.length})">${x(6)}</button>`:x(11));}
 function commitReceipt(n){let rows=[];for(let i=0;i<n;i++){if(!$('rk'+i).checked)continue;let name=$('rn'+i).value.trim(),amount=Math.round(num($('ra'+i).value)*100);if(!name||!Number.isSafeInteger(amount)||amount<=0){alert(t(37));return}rows.push({id:id(),name,amount,cat:Number($('rc'+i).value),date:$('date').value||today(),store:$('store').value,qty:1,shop:true,income:false})}if(rows.length&&confirm(x(6)+' · '+money(rows.reduce((a,r)=>a+r.amount,0))+'?')){db.rows.push(...rows);save();render()}}
 function clearProduct(){stop();edit=null;render()}
+function recalc30(){
+let w=num($('weight').value),u=num($('unitPrice').value);
+$('amount').value=Number.isFinite(w)&&Number.isFinite(u)&&w>0&&u>0?(Math.round(w*u*100)/100).toFixed(2):'';
+}
 function mergeLabelResults(ranked){
 let r={...ranked[0].p};
 for(let k of ['store','name','weight','unit']){
@@ -156,7 +160,13 @@ let p=parseLabel(d.text||'');
 return {d,p,score:d.confidence+(p.name?20:0)+(p.weight?15:0)+(p.unit?15:0)+(p.total!=null?20:0)};
 }).sort((a,b)=>b.score-a.score);
 let best=ranked[0],r=receipt?best.p:mergeLabelResults(ranked);
-if(zones){if(zones.top.name)r.name=zones.top.name;if(zones.top.store)r.store=zones.top.store;if(zones.verified)Object.assign(r,zones.verified);else {r.unit='';r.total=null;}}
+if(!receipt&&r.unit===''&&(r.weight!==''||zones)){
+let votes=new Map();
+for(let d of results){let seen=new Set(d.text.split(/\n/).map(v=>v.trim()).filter(v=>/^\d{1,3}[,.]\d{2}$/.test(v)).map(num));for(let v of seen)if(v>0&&v<=500)votes.set(v,(votes.get(v)||0)+1);}
+let agreed=[...votes].filter(([v,n])=>n>=2);
+if(agreed.length===1){r.unit=agreed[0][0];r.inferred=true;if(r.weight!==''){let calc=Math.round(r.weight*r.unit*100)/100;let totals=ranked.map(a=>a.p.total).filter(v=>v!=null);if(totals.every(v=>Math.abs(v-calc)<=.01))r.total=calc;}}
+}
+if(zones){if(zones.top.name)r.name=zones.top.name;if(zones.top.store)r.store=zones.top.store;if(zones.verified)Object.assign(r,zones.verified);}
 if(r.store)$('store').value=r.store;
 if(receipt){
 receiptPreview(best.d.text);
@@ -170,7 +180,9 @@ $('unitPrice').value=r.unit;
 $('amount').value=r.total==null?'':r.total.toFixed(2);
 $('qty').value=1;
 }
-$('status').textContent='Budget Pro 2.9\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
+let diagnostic='Budget Pro 3.0\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 3.0 · '+(r.total==null?'Проверьте недостающие данные':'Проверьте итоговую цену');
+let details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');summary.textContent='Подробности OCR';body.textContent=diagnostic;details.append(summary,body);$('status').append(details);
 }catch(e){
 if($('status'))$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
 }finally{
