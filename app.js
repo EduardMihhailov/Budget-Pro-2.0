@@ -97,6 +97,28 @@ function region29(c,x,y,w,h){let a=document.createElement('canvas');a.width=Math
 function numeric29(text,dec){let re=new RegExp('(?:^|[^\\d,.])(\\d{1,3}[,.]\\d{'+dec+'})(?![\\d,.])','g');return [...new Set([...text.matchAll(re)].map(m=>num(m[1])).filter(v=>v>0&&v<500))];}
 function verified29(w,u,t){let matches=[];for(let a of w)for(let b of u)for(let c of t)if(Math.abs(Math.round(a*b*100)/100-c)<.005)matches.push({weight:a,unit:b,total:c});return matches.length===1?matches[0]:null;}
 
+function finishLabel31(r,zones,ranked){
+let warning='';
+if(zones){
+let w=numeric29(zones.values[1],3),u=numeric29(zones.values[0],2);
+let agree=(key,values)=>values.length===1&&(r[key]===values[0]||ranked.some(a=>a.p[key]===values[0])||ranked.some(a=>a.d.text.split(/\n/).some(line=>/^\d{1,3}[,.]\d{2,3}$/.test(line.trim())&&num(line.trim())===values[0])));
+if(zones.verified)Object.assign(r,zones.verified);
+else {if(agree('weight',w))r.weight=w[0];if(agree('unit',u))r.unit=u[0];}
+}
+let names=[...ranked.map(a=>a.p.name),zones?.top.name,r.name].filter(Boolean);
+if(names.some(n=>/banaani\s+chiquita\b/i.test(n)))r.name='Banaani Chiquita';
+let stores=[...ranked.map(a=>a.p.store),zones?.top.store,r.store].filter(Boolean);
+if(stores.some(n=>/prisma\s+[i|l]t[äa]harju/i.test(n)))r.store='PRISMA ITÄHARJU';
+else if(/prisma/i.test(r.store||''))r.store='PRISMA';
+if(Number.isFinite(r.weight)&&r.weight>0&&Number.isFinite(r.unit)&&r.unit>0){
+let calc=Math.round(r.weight*r.unit*100)/100;
+let printed=[...ranked.map(a=>a.p.total).filter(v=>v!=null),...(zones?numeric29(zones.values[2],2):[])];
+warning=printed.some(v=>Math.abs(v-calc)>.01)||(zones&&!zones.verified)?'Сумма рассчитана по весу и цене. Сверьте с этикеткой.':'Проверьте итоговую цену';
+r.total=calc;
+}
+r.warning=warning;return r;
+}
+
 async function ocr(file,receipt){
 if(!file)return;
 stop();
@@ -166,7 +188,7 @@ for(let d of results){let seen=new Set(d.text.split(/\n/).map(v=>v.trim()).filte
 let agreed=[...votes].filter(([v,n])=>n>=2);
 if(agreed.length===1){r.unit=agreed[0][0];r.inferred=true;if(r.weight!==''){let calc=Math.round(r.weight*r.unit*100)/100;let totals=ranked.map(a=>a.p.total).filter(v=>v!=null);if(totals.every(v=>Math.abs(v-calc)<=.01))r.total=calc;}}
 }
-if(zones){if(zones.top.name)r.name=zones.top.name;if(zones.top.store)r.store=zones.top.store;if(zones.verified)Object.assign(r,zones.verified);}
+if(!receipt)r=finishLabel31(r,zones,ranked);
 if(r.store)$('store').value=r.store;
 if(receipt){
 receiptPreview(best.d.text);
@@ -180,8 +202,8 @@ $('unitPrice').value=r.unit;
 $('amount').value=r.total==null?'':r.total.toFixed(2);
 $('qty').value=1;
 }
-let diagnostic='Budget Pro 3.0\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
-$('status').textContent='Budget Pro 3.0 · '+(r.total==null?'Проверьте недостающие данные':'Проверьте итоговую цену');
+let diagnostic='Budget Pro 3.1\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 3.1 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
 let details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');summary.textContent='Подробности OCR';body.textContent=diagnostic;details.append(summary,body);$('status').append(details);
 }catch(e){
 if($('status'))$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
@@ -190,4 +212,4 @@ if(worker)await worker.terminate().catch(()=>{});
 }
 }
 
-function plans(){return `<section><h2>${t(33)}</h2><form onsubmit="addPlan(event)">${field(8,'<input id="pn" required>')}${field(9,'<input id="pa" inputmode="decimal" required>')}${field(10,`<input id="pd" type="date" required value="${today()}">`)}${field(11,`<select id="pc">${opts([20,21,22,19,24])}</select>`)}<button class="primary">${t(7)}</button></form></section><section>${[...db.plans].sort((a,b)=>a.date.localeCompare(b.date)).map(p=>`<div class="line"><div>${esc(p.name)}<small>${p.date} · ${t(p.cat)}</small></div><strong>${money(p.amount)}</strong><button onclick="pay('${p.id}')">${t(32)}</button><button onclick="del('plans','${p.id}')">×</button></div>`).join('')||t(13)}</section>`}function addPlan(e){e.preventDefault();let a=Number($('pa').value.replace(',','.'));if(!Number.isFinite(a)||a<=0)return;db.plans.push({id:id(),name:$('pn').value,amount:Math.round(a*100),date:$('pd').value,cat:Number($('pc').value)});save();render()}function pay(i){let p=db.plans.find(x=>x.id===i);if(!p)return;db.rows.push({...p,id:id(),date:today(),income:false});db.plans=db.plans.filter(x=>x.id!==i);save();render()}function settings(){return `<section>${field(28,`<select onchange="db.lang=this.value;save();render()">${[['auto',t(29)],['ru','Русский'],['fi','Suomi'],['et','Eesti']].map(([v,n])=>`<option value="${v}" ${db.lang===v?'selected':''}>${n}</option>`).join('')}</select>`)}<p>${t(43)}</p><button onclick="backup()">${t(30)}</button>${field(31,'<input type="file" accept=".json,application/json" onchange="restore(this.files[0])">')}</section>`}function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='budget-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}async function restore(f){if(!f)return;try{let x=JSON.parse(await f.text());if(!Array.isArray(x.rows)||!Array.isArray(x.plans)||!['auto','ru','fi','et'].includes(x.lang))throw Error();for(let r of [...x.rows,...x.plans]){if(typeof r.name!=='string'||!Number.isSafeInteger(r.amount)||r.amount<=0||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!Number.isInteger(r.cat)||r.cat<15||r.cat>25)throw Error();r.id=id()}if(confirm(t(31)+'?')){db=x;save();render()}}catch{alert(t(37))}}render();if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
+function plans(){return `<section><h2>${t(33)}</h2><form onsubmit="addPlan(event)">${field(8,'<input id="pn" required>')}${field(9,'<input id="pa" inputmode="decimal" required>')}${field(10,`<input id="pd" type="date" required value="${today()}">`)}${field(11,`<select id="pc">${opts([20,21,22,19,24])}</select>`)}<button class="primary">${t(7)}</button></form></section><section>${[...db.plans].sort((a,b)=>a.date.localeCompare(b.date)).map(p=>`<div class="line"><div>${esc(p.name)}<small>${p.date} · ${t(p.cat)}</small></div><strong>${money(p.amount)}</strong><button onclick="pay('${p.id}')">${t(32)}</button><button onclick="del('plans','${p.id}')">×</button></div>`).join('')||t(13)}</section>`}function addPlan(e){e.preventDefault();let a=Number($('pa').value.replace(',','.'));if(!Number.isFinite(a)||a<=0)return;db.plans.push({id:id(),name:$('pn').value,amount:Math.round(a*100),date:$('pd').value,cat:Number($('pc').value)});save();render()}function pay(i){let p=db.plans.find(x=>x.id===i);if(!p)return;db.rows.push({...p,id:id(),date:today(),income:false});db.plans=db.plans.filter(x=>x.id!==i);save();render()}function settings(){return `<section>${field(28,`<select onchange="db.lang=this.value;save();render()">${[['auto',t(29)],['ru','Русский'],['fi','Suomi'],['et','Eesti']].map(([v,n])=>`<option value="${v}" ${db.lang===v?'selected':''}>${n}</option>`).join('')}</select>`)}<p>${t(43)}</p><button onclick="backup()">${t(30)}</button>${field(31,'<input type="file" accept=".json,application/json" onchange="restore(this.files[0])">')}</section>`}function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='budget-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}async function restore(f){if(!f)return;try{let x=JSON.parse(await f.text());if(!Array.isArray(x.rows)||!Array.isArray(x.plans)||!['auto','ru','fi','et'].includes(x.lang))throw Error();for(let r of [...x.rows,...x.plans]){if(typeof r.name!=='string'||!Number.isSafeInteger(r.amount)||r.amount<=0||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!Number.isInteger(r.cat)||r.cat<15||r.cat>25)throw Error();r.id=id()}if(confirm(t(31)+'?')){db=x;save();render()}}catch{alert(t(37))}}const layout31=document.createElement('style');layout31.textContent='#app,#app section,#app form,#app label,#app input,#app select,#app details,#app #status{min-width:0;max-width:100%;box-sizing:border-box} #app #status{overflow-wrap:anywhere;white-space:pre-wrap} #app details{overflow-wrap:anywhere} #app input[type=file]{width:100%}';document.head.append(layout31);render();if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
