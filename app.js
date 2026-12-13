@@ -16,3 +16,98 @@ function receiptPreview(text){let r=parseReceipt(text);$('receipt').innerHTML=`<
 function commitReceipt(n){let rows=[];for(let i=0;i<n;i++){if(!$('rk'+i).checked)continue;let name=$('rn'+i).value.trim(),amount=Math.round(num($('ra'+i).value)*100);if(!name||!Number.isSafeInteger(amount)||amount<=0){alert(t(37));return}rows.push({id:id(),name,amount,cat:Number($('rc'+i).value),date:$('date').value||today(),store:$('store').value,qty:1,shop:true,income:false})}if(rows.length&&confirm(x(6)+' · '+money(rows.reduce((a,r)=>a+r.amount,0))+'?')){db.rows.push(...rows);save();render()}}
 async function ocr(file,receipt){if(!file)return;stop();$('status').textContent=t(46);try{if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');let result=await Tesseract.recognize(file,'eng+fin+est+rus');if(tab!==1)return;let text=result.data.text;let r=parseLabel(text);if(r.store)$('store').value=r.store;if(receipt){receiptPreview(text)}else{if(r.name){$('name').value=r.name;$('cat').value=classify(r.name)}$('weight').value=r.weight;$('unitPrice').value=r.unit;$('amount').value=r.total==null?'':r.total.toFixed(2);$('qty').value=1}$('status').textContent=x(4)+'\n'+text}catch{if($('status'))$('status').textContent=t(37)}}
 function plans(){return `<section><h2>${t(33)}</h2><form onsubmit="addPlan(event)">${field(8,'<input id="pn" required>')}${field(9,'<input id="pa" inputmode="decimal" required>')}${field(10,`<input id="pd" type="date" required value="${today()}">`)}${field(11,`<select id="pc">${opts([20,21,22,19,24])}</select>`)}<button class="primary">${t(7)}</button></form></section><section>${[...db.plans].sort((a,b)=>a.date.localeCompare(b.date)).map(p=>`<div class="line"><div>${esc(p.name)}<small>${p.date} · ${t(p.cat)}</small></div><strong>${money(p.amount)}</strong><button onclick="pay('${p.id}')">${t(32)}</button><button onclick="del('plans','${p.id}')">×</button></div>`).join('')||t(13)}</section>`}function addPlan(e){e.preventDefault();let a=Number($('pa').value.replace(',','.'));if(!Number.isFinite(a)||a<=0)return;db.plans.push({id:id(),name:$('pn').value,amount:Math.round(a*100),date:$('pd').value,cat:Number($('pc').value)});save();render()}function pay(i){let p=db.plans.find(x=>x.id===i);if(!p)return;db.rows.push({...p,id:id(),date:today(),income:false});db.plans=db.plans.filter(x=>x.id!==i);save();render()}function settings(){return `<section>${field(28,`<select onchange="db.lang=this.value;save();render()">${[['auto',t(29)],['ru','Русский'],['fi','Suomi'],['et','Eesti']].map(([v,n])=>`<option value="${v}" ${db.lang===v?'selected':''}>${n}</option>`).join('')}</select>`)}<p>${t(43)}</p><button onclick="backup()">${t(30)}</button>${field(31,'<input type="file" accept=".json,application/json" onchange="restore(this.files[0])">')}</section>`}function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='budget-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}async function restore(f){if(!f)return;try{let x=JSON.parse(await f.text());if(!Array.isArray(x.rows)||!Array.isArray(x.plans)||!['auto','ru','fi','et'].includes(x.lang))throw Error();for(let r of [...x.rows,...x.plans]){if(typeof r.name!=='string'||!Number.isSafeInteger(r.amount)||r.amount<=0||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!Number.isInteger(r.cat)||r.cat<15||r.cat>25)throw Error();r.id=id()}if(confirm(t(31)+'?')){db=x;save();render()}}catch{alert(t(37))}}render();if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
+
+// Budget Pro 2.2 — Shop update
+let job = 0;
+
+function clearShop(keepCode = false) {
+  job++;
+  stop();
+  if (tab !== 1) return;
+  for (const k of ['name','amount','weight',
+    'unitPrice','store','barcode']) {
+    if ($(k) && (k !== 'barcode' || !keepCode))
+      $(k).value = '';
+  }
+  $('qty').value = 1;
+  $('status').textContent = '';
+  $('receipt').innerHTML = '';
+  document.querySelectorAll('input[type=file]')
+    .forEach(e => e.value = '');
+}
+
+const previousShop = shop;
+shop = function () {
+  return previousShop().replace(
+    '<div id="camera">',
+    '<button type="button" onclick="clearShop()">CLEAR — Очистить</button><div id="camera">'
+  );
+};
+
+async function prepareLabel(file) {
+  const im = await createImageBitmap(file);
+  const c = document.createElement('canvas');
+  const scale = Math.min(2, 2200 /
+    Math.max(im.width, im.height));
+  c.width = Math.round(im.width * scale);
+  c.height = Math.round(im.height * scale);
+  const ctx = c.getContext('2d');
+  ctx.filter = 'grayscale(1) contrast(1.35)';
+  ctx.drawImage(im, 0, 0, c.width, c.height);
+  im.close();
+  return c;
+}
+
+ocr = async function(file, receipt) {
+  if (!file) return;
+  clearShop(!receipt);
+  const token = job;
+  const active = () => tab === 1 && token === job;
+  $('status').textContent = t(46);
+  let worker;
+  try {
+    if (!window.Tesseract)
+      await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+    worker = await Tesseract.createWorker('fin+eng');
+    let image;
+    try {
+      image = await prepareLabel(file);
+    } catch {
+      image = file;
+    }
+    let result = await worker.recognize(image);
+    if (result.data.confidence < 65) {
+      const retry = await worker.recognize(file);
+      if (retry.data.confidence > result.data.confidence)
+        result = retry;
+    }
+    if (!active()) return;
+    if (result.data.confidence < 45) {
+      $('status').textContent =
+        'Не удалось распознать. Повторите фото.';
+      return;
+    }
+    const text = result.data.text;
+    const r = parseLabel(text);
+    if (r.store) $('store').value = r.store;
+    if (receipt) {
+      receiptPreview(text);
+    } else {
+      if (r.name) {
+        $('name').value = r.name;
+        $('cat').value = classify(r.name);
+      }
+      $('weight').value = r.weight;
+      $('unitPrice').value = r.unit;
+      $('amount').value =
+        r.total == null ? '' : r.total.toFixed(2);
+      $('qty').value = 1;
+    }
+    $('status').textContent = x(4);
+  } catch {
+    if (active()) $('status').textContent = t(37);
+  } finally {
+    if (worker)
+      await worker.terminate().catch(() => {});
+  }
+};
