@@ -10,7 +10,42 @@ function remember(r){if(!r.barcode||!r.name)return;db.products=db.products||{};d
 function shop(){return `<section><h2>${t(1)}</h2><button onclick="scan()">${t(26)}</button> <button onclick="stop()">${x(9)}</button><div id="camera"></div>${field(35,`<input id="barcode" inputmode="numeric" value="${esc(edit?.barcode)}">`)}<button onclick="lookup()">${t(34)}</button><button type="button" onclick="clearProduct()">CLEAR</button><p>${t(36)}</p><label>${x(0)}<input type="file" accept="image/*" capture="environment" onchange="ocr(this.files[0],false)"></label><label>${x(1)}<input type="file" accept="image/*" capture="environment" onchange="ocr(this.files[0],true)"></label><div id="status" role="status" style="white-space:pre-wrap"></div><div id="receipt"></div><label>${x(2)}<input id="weight" inputmode="decimal" value="${esc(edit?.weight)}"></label><label>${x(3)}<input id="unitPrice" inputmode="decimal" value="${esc(edit?.unitPrice)}"></label>${form(true)}</section><section><h2>${t(12)}</h2>${list(db.rows.filter(r=>r.shop))}</section>`}
 async function lookup(){let code=$('barcode').value.trim();if(!/^\d{8,14}$/.test(code))return;let known=db.products?.[productKey(code)];if(known){$('name').value=known.name;$('cat').value=known.cat;$('store').value=known.store||'';}if(weighted(code)){$('amount').value='';$('status').textContent=x(5);return}if(known){$('status').textContent=x(4);return}await oldLookup()}
 const num=s=>Number(String(s).replace(',','.'));
-function parseLabel(text){let lines=text.split(/\n/).map(s=>s.trim()).filter(Boolean);let store=lines.find(s=>/prisma|lidl|k-market|k-citymarket|s-market|rimi|coop|selver/i.test(s))||'';let name=lines.find(s=>/\b(banaani|banana|banaan|chiquita|omena|päärynä|tomaatti|kurkku|peruna|sipuli|appelsiini|mandariini|paprika|avokado|viinirypäle|porkkana|kaali|salaatti|mango|kiivi|sitruuna|vesimeloni)\b/i.test(s))||'';if(/banaani\s+chiquita/i.test(name))name='Banaani Chiquita';let weight=text.match(/\b(\d+[,.]\d{3})\s*(?:kg|k9)\b/i);let unit=text.match(/\b(\d+[,.]\d{2})\s*(?:€|eur)?\s*\/?\s*(?:kg|k9|ko)\b/i);let totals=[...text.matchAll(/\b(\d+[,.]\d{2})\s*(?:€|eur)(?!\s*\/?\s*kg)/gi)].map(m=>num(m[1]));let total=totals.length===1?totals[0]:null;if(weight&&unit){let calc=Math.round(num(weight[1])*num(unit[1])*100)/100;if(total==null)total=calc;else if(Math.abs(total-calc)>0.01)total=null}return {store,name,weight:weight?num(weight[1]):'',unit:unit?num(unit[1]):'',total}}
+
+function parseLabel(text){
+let lines=text.split(/\n/).map(s=>s.trim()).filter(Boolean);
+let store=lines.find(s=>/prisma|lidl|k-market|k-citymarket|s-market|rimi|coop|selver/i.test(s))||'';
+let name=lines.find(s=>/\b(banaani|banana|banaan|chiquita|omena|päärynä|tomaatti|kurkku|peruna|sipuli|appelsiini|mandariini|paprika|avokado|viinirypäle|porkkana|kaali|salaatti|mango|kiivi|sitruuna|vesimeloni)\b/i.test(s))||'';
+if(/banaani\s+chiquita/i.test(name))name='Banaani Chiquita';
+
+let w=text.match(/\b(\d+[,.]\d{3})\s*(?:kg|k9)\b/i);
+let u=text.match(/\b(\d+[,.]\d{2})\s*(?:€|eur)?\s*\/?\s*(?:kg|k9|ko)\b/i);
+
+let weight=w?num(w[1]):'';
+let unit=u?num(u[1]):'';
+
+let clean=lines.filter(s=>!/(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})|\d{8,}/.test(s));
+
+let weights=clean.filter(s=>/^\d{1,2}[,.]\d{3}$/.test(s)).map(s=>num(s)).filter(n=>n>0&&n<=50);
+
+let prices=clean.filter(s=>/^\d{1,3}[,.]\d{2}$/.test(s)).map(s=>num(s)).filter(n=>n>0&&n<=500);
+
+if(weight===''&&weights.length===1)weight=weights[0];
+
+if(unit===''&&weight!==''&&prices.length===1)unit=prices[0];
+
+let totals=[...text.matchAll(/\b(\d+[,.]\d{2})\s*(?:€|eur)(?!\s*\/?\s*(?:kg|k9|ko)\b)/gi)].map(m=>num(m[1]));
+
+let total=totals.length===1?totals[0]:null;
+
+if(weight!==''&&unit!==''){
+let calc=Math.round(weight*unit*100)/100;
+if(total===null)total=calc;
+else if(Math.abs(total-calc)>0.01)total=null;
+}
+
+return {store,name,weight,unit,total};
+}
+
 async function prepareLabel(file){let img=new Image(),url=URL.createObjectURL(file);try{await new Promise((ok,no)=>{img.onload=ok;img.onerror=no;img.src=url});let c=document.createElement('canvas'),scale=Math.min(2,2200/Math.max(img.width,img.height));c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);let ctx=c.getContext('2d');ctx.drawImage(img,0,0,c.width,c.height);let d=ctx.getImageData(0,0,c.width,c.height),hist=new Uint32Array(256);for(let i=0;i<d.data.length;i+=4){let v=Math.round(.299*d.data[i]+.587*d.data[i+1]+.114*d.data[i+2]);d.data[i]=d.data[i+1]=d.data[i+2]=v;hist[v]++}let lo=0,hi=255,n=c.width*c.height*.02,sum=0;while(lo<255&&(sum+=hist[lo])<n)lo++;sum=0;while(hi>0&&(sum+=hist[hi])<n)hi--;for(let i=0;i<d.data.length;i+=4){let v=Math.max(0,Math.min(255,(d.data[i]-lo)*255/Math.max(1,hi-lo)));d.data[i]=d.data[i+1]=d.data[i+2]=v}ctx.putImageData(d,0,0);return c}finally{URL.revokeObjectURL(url)}}
 function parseReceipt(text){let rows=[],total=null;for(let line of text.split(/\n/)){let m=line.trim().match(/^(.+?)\s+(-?\d+[,.]\d{2})\s*(?:€|EUR)?\s*$/i);if(!m)continue;let name=m[1].trim(),amount=Math.round(num(m[2])*100);if(/yhteensä|maksettava|kokku|total|итого/i.test(name)){total=amount;continue}if(/alv|vat|käteinen|kortti|card|change|vaihtoraha|discount|alennus|soodustus|скидка|subtotal/i.test(name)||amount<=0||!/[a-zа-яõäöü]/i.test(name))continue;rows.push({name,amount,cat:classify(name)})}return {rows,total}}
 function receiptPreview(text){let r=parseReceipt(text);$('receipt').innerHTML=`<h2>${x(10)}</h2><p>${x(7)}: ${r.total==null?'—':money(r.total)}. ${x(8)}</p>`+r.rows.map((v,i)=>`<div class="panel"><input id="rn${i}" value="${esc(v.name)}"><input id="ra${i}" inputmode="decimal" value="${(v.amount/100).toFixed(2)}"><select id="rc${i}">${opts(cats(),v.cat)}</select><label><input id="rk${i}" type="checkbox" checked style="width:auto"> ${t(7)}</label></div>`).join('')+(r.rows.length?`<button onclick="commitReceipt(${r.rows.length})">${x(6)}</button>`:x(11));}
