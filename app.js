@@ -16,7 +16,78 @@ function parseReceipt(text){let rows=[],total=null;for(let line of text.split(/\
 function receiptPreview(text){let r=parseReceipt(text);$('receipt').innerHTML=`<h2>${x(10)}</h2><p>${x(7)}: ${r.total==null?'—':money(r.total)}. ${x(8)}</p>`+r.rows.map((v,i)=>`<div class="panel"><input id="rn${i}" value="${esc(v.name)}"><input id="ra${i}" inputmode="decimal" value="${(v.amount/100).toFixed(2)}"><select id="rc${i}">${opts(cats(),v.cat)}</select><label><input id="rk${i}" type="checkbox" checked style="width:auto"> ${t(7)}</label></div>`).join('')+(r.rows.length?`<button onclick="commitReceipt(${r.rows.length})">${x(6)}</button>`:x(11));}
 function commitReceipt(n){let rows=[];for(let i=0;i<n;i++){if(!$('rk'+i).checked)continue;let name=$('rn'+i).value.trim(),amount=Math.round(num($('ra'+i).value)*100);if(!name||!Number.isSafeInteger(amount)||amount<=0){alert(t(37));return}rows.push({id:id(),name,amount,cat:Number($('rc'+i).value),date:$('date').value||today(),store:$('store').value,qty:1,shop:true,income:false})}if(rows.length&&confirm(x(6)+' · '+money(rows.reduce((a,r)=>a+r.amount,0))+'?')){db.rows.push(...rows);save();render()}}
 function clearProduct(){stop();edit=null;render()}
-async function ocr(file,receipt){if(!file)return;stop();$('receipt').innerHTML='';let stage='Загрузка OCR',worker;try{$('status').textContent=stage;if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');worker=await Tesseract.createWorker('fin',1,{logger:m=>{if(tab===1&&$('status'))$('status').textContent=stage+'\n'+m.status+' '+Math.round((m.progress||0)*100)+'%'}});stage='Распознавание оригинала';await worker.setParameters({tessedit_pageseg_mode:'11'});let a=await worker.recognize(file);stage='Распознавание обработанного фото';await worker.setParameters({tessedit_pageseg_mode:'6'});let b=await worker.recognize(await prepareLabel(file));if(tab!==1)return;let result=a.data.confidence>=b.data.confidence?a:b;let text=result.data.text||'';let r=parseLabel(text);if(r.store)$('store').value=r.store;if(receipt){receiptPreview(text)}else{if(r.name){$('name').value=r.name;$('cat').value=classify(r.name)}$('weight').value=r.weight;$('unitPrice').value=r.unit;$('amount').value=r.total==null?'':r.total.toFixed(2);$('qty').value=1}$('status').textContent='Оригинал: '+Math.round(a.data.confidence)+'%\nОбработанное фото: '+Math.round(b.data.confidence)+'%\n\nРаспознанный текст:\n'+text+'\n\nУверенность OCR: '+Math.round(result.data.confidence)+'%'+(!receipt&&r.total==null?'\nИтоговая цена не определена':'')}catch(e){if($('status'))$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e))}finally{if(worker)await worker.terminate().catch(()=>{})}}
+
+async function ocr(file,receipt){
+if(!file)return;
+stop();
+$('receipt').innerHTML='';
+let worker,stage='Загрузка OCR';
+try{
+$('status').textContent=stage;
+if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+let img=new Image(),url=URL.createObjectURL(file);
+try{
+await new Promise((ok,no)=>{img.onload=ok;img.onerror=no;img.src=url});
+}finally{URL.revokeObjectURL(url)}
+let c=document.createElement('canvas');
+let scale=Math.min(2,2400/Math.max(img.width,img.height));
+c.width=Math.round(img.width*scale);
+c.height=Math.round(img.height*scale);
+let ctx=c.getContext('2d');
+ctx.drawImage(img,0,0,c.width,c.height);
+worker=await Tesseract.createWorker('fin+eng',1);
+let results=[];
+async function read(image,mode,rect){
+await worker.setParameters({tessedit_pageseg_mode:String(mode)});
+let r=await worker.recognize(image,rect?{rectangle:rect}:{});
+results.push(r.data);
+return r.data;
+}
+stage='Поиск текста этикетки';
+$('status').textContent=stage;
+let full=await read(c,11);
+if(!receipt){
+let words=(full.words||[]).filter(w=>w.confidence>=45&&/[a-z0-9äö]/i.test(w.text));
+if(words.length>=3){
+let left=Math.max(0,Math.min(...words.map(w=>w.bbox.x0))-40);
+let top=Math.max(0,Math.min(...words.map(w=>w.bbox.y0))-40);
+let right=Math.min(c.width,Math.max(...words.map(w=>w.bbox.x1))+40);
+let bottom=Math.min(c.height,Math.max(...words.map(w=>w.bbox.y1))+40);
+stage='Чтение области этикетки';
+$('status').textContent=stage;
+await read(c,6,{left,top,width:right-left,height:bottom-top});
+}
+stage='Повторное чтение текста';
+$('status').textContent=stage;
+await read(c,6);
+}
+if(tab!==1)return;
+let ranked=results.map(d=>{
+let p=parseLabel(d.text||'');
+return {d,p,score:d.confidence+(p.name?20:0)+(p.weight?15:0)+(p.unit?15:0)+(p.total!=null?20:0)};
+}).sort((a,b)=>b.score-a.score);
+let best=ranked[0],r=best.p;
+if(r.store)$('store').value=r.store;
+if(receipt){
+receiptPreview(best.d.text);
+}else{
+if(r.name){
+$('name').value=r.name;
+$('cat').value=classify(r.name);
+}
+$('weight').value=r.weight;
+$('unitPrice').value=r.unit;
+$('amount').value=r.total==null?'':r.total.toFixed(2);
+$('qty').value=1;
+}
+$('status').textContent='Budget Pro 2.6\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':'Проверьте итоговую цену');
+}catch(e){
+if($('status'))$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
+}finally{
+if(worker)await worker.terminate().catch(()=>{});
+}
+}
+
 function plans(){return `<section><h2>${t(33)}</h2><form onsubmit="addPlan(event)">${field(8,'<input id="pn" required>')}${field(9,'<input id="pa" inputmode="decimal" required>')}${field(10,`<input id="pd" type="date" required value="${today()}">`)}${field(11,`<select id="pc">${opts([20,21,22,19,24])}</select>`)}<button class="primary">${t(7)}</button></form></section><section>${[...db.plans].sort((a,b)=>a.date.localeCompare(b.date)).map(p=>`<div class="line"><div>${esc(p.name)}<small>${p.date} · ${t(p.cat)}</small></div><strong>${money(p.amount)}</strong><button onclick="pay('${p.id}')">${t(32)}</button><button onclick="del('plans','${p.id}')">×</button></div>`).join('')||t(13)}</section>`}function addPlan(e){e.preventDefault();let a=Number($('pa').value.replace(',','.'));if(!Number.isFinite(a)||a<=0)return;db.plans.push({id:id(),name:$('pn').value,amount:Math.round(a*100),date:$('pd').value,cat:Number($('pc').value)});save();render()}function pay(i){let p=db.plans.find(x=>x.id===i);if(!p)return;db.rows.push({...p,id:id(),date:today(),income:false});db.plans=db.plans.filter(x=>x.id!==i);save();render()}function settings(){return `<section>${field(28,`<select onchange="db.lang=this.value;save();render()">${[['auto',t(29)],['ru','Русский'],['fi','Suomi'],['et','Eesti']].map(([v,n])=>`<option value="${v}" ${db.lang===v?'selected':''}>${n}</option>`).join('')}</select>`)}<p>${t(43)}</p><button onclick="backup()">${t(30)}</button>${field(31,'<input type="file" accept=".json,application/json" onchange="restore(this.files[0])">')}</section>`}function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='budget-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}async function restore(f){if(!f)return;try{let x=JSON.parse(await f.text());if(!Array.isArray(x.rows)||!Array.isArray(x.plans)||!['auto','ru','fi','et'].includes(x.lang))throw Error();for(let r of [...x.rows,...x.plans]){if(typeof r.name!=='string'||!Number.isSafeInteger(r.amount)||r.amount<=0||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!Number.isInteger(r.cat)||r.cat<15||r.cat>25)throw Error();r.id=id()}if(confirm(t(31)+'?')){db=x;save();render()}}catch{alert(t(37))}}render();if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
 
 
