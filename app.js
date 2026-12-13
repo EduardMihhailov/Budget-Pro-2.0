@@ -113,7 +113,7 @@ $('unitPrice').value=r.unit;
 $('amount').value=r.total==null?'':r.total.toFixed(2);
 $('qty').value=1;
 }
-$('status').textContent='Budget Pro 2.6\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 2.7\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':'Проверьте итоговую цену');
 }catch(e){
 if($('status'))$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
 }finally{
