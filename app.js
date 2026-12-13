@@ -50,6 +50,39 @@ function parseReceipt(text){let rows=[],total=null;for(let line of text.split(/\
 function receiptPreview(text){let r=parseReceipt(text);$('receipt').innerHTML=`<h2>${x(10)}</h2><p>${x(7)}: ${r.total==null?'—':money(r.total)}. ${x(8)}</p>`+r.rows.map((v,i)=>`<div class="panel"><input id="rn${i}" value="${esc(v.name)}"><input id="ra${i}" inputmode="decimal" value="${(v.amount/100).toFixed(2)}"><select id="rc${i}">${opts(cats(),v.cat)}</select><label><input id="rk${i}" type="checkbox" checked style="width:auto"> ${t(7)}</label></div>`).join('')+(r.rows.length?`<button onclick="commitReceipt(${r.rows.length})">${x(6)}</button>`:x(11));}
 function commitReceipt(n){let rows=[];for(let i=0;i<n;i++){if(!$('rk'+i).checked)continue;let name=$('rn'+i).value.trim(),amount=Math.round(num($('ra'+i).value)*100);if(!name||!Number.isSafeInteger(amount)||amount<=0){alert(t(37));return}rows.push({id:id(),name,amount,cat:Number($('rc'+i).value),date:$('date').value||today(),store:$('store').value,qty:1,shop:true,income:false})}if(rows.length&&confirm(x(6)+' · '+money(rows.reduce((a,r)=>a+r.amount,0))+'?')){db.rows.push(...rows);save();render()}}
 function clearProduct(){stop();edit=null;render()}
+function mergeLabelResults(ranked){
+let r={...ranked[0].p};
+for(let k of ['store','name','weight','unit']){
+let vals=[...new Set(ranked.map(a=>a.p[k]).filter(v=>v!==''&&v!=null))];
+if(k==='weight'||k==='unit')r[k]=vals.length===1?vals[0]:'';
+else if(!r[k]&&vals.length===1)r[k]=vals[0];
+}
+let totals=[...new Set(ranked.map(a=>a.p.total).filter(v=>v!=null))];
+let inferred=false;
+if(r.weight!==''&&r.unit===''){
+let candidates=new Map();
+for(let a of ranked){
+let seen=new Set();
+for(let line of a.d.text.split(/\n/)){
+if(/\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{8,}/.test(line))continue;
+let m=line.trim().match(/^[^\d]*?(\d{1,3}[,.]\d{2})(\d)?\s*$/);
+if(!m)continue;
+let v=num(m[1]);
+if(v>0&&v<=500&&(!m[2]||num(m[1]+m[2])!==r.weight))seen.add(v);
+}
+for(let v of seen)candidates.set(v,(candidates.get(v)||0)+1);
+}
+let agreed=[...candidates].filter(([v,n])=>n>=2&&(!totals.length||totals.every(t=>Math.abs(t-Math.round(r.weight*v*100)/100)<=0.01)));
+if(agreed.length===1){r.unit=agreed[0][0];inferred=true;}
+}
+r.total=null;
+if(r.weight!==''&&r.unit!==''){
+let calc=Math.round(r.weight*r.unit*100)/100;
+if(!totals.length||totals.every(t=>Math.abs(t-calc)<=0.01))r.total=calc;
+}else if(totals.length===1&&r.weight==='')r.total=totals[0];
+r.inferred=inferred;
+return r;
+}
 async function ocr(file,receipt){
 if(!file)return;
 stop();
@@ -99,7 +132,7 @@ let ranked=results.map(d=>{
 let p=parseLabel(d.text||'');
 return {d,p,score:d.confidence+(p.name?20:0)+(p.weight?15:0)+(p.unit?15:0)+(p.total!=null?20:0)};
 }).sort((a,b)=>b.score-a.score);
-let best=ranked[0],r=best.p;
+let best=ranked[0],r=receipt?best.p:mergeLabelResults(ranked);
 if(r.store)$('store').value=r.store;
 if(receipt){
 receiptPreview(best.d.text);
@@ -113,7 +146,7 @@ $('unitPrice').value=r.unit;
 $('amount').value=r.total==null?'':r.total.toFixed(2);
 $('qty').value=1;
 }
-$('status').textContent='Budget Pro 2.7\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 2.8\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
 }catch(e){
 if($('status'))$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
 }finally{
