@@ -16,7 +16,6 @@ function parseReceipt(text){let rows=[],total=null;for(let line of text.split(/\
 function receiptPreview(text){let r=parseReceipt(text);$('receipt').innerHTML=`<h2>${x(10)}</h2><p>${x(7)}: ${r.total==null?'—':money(r.total)}. ${x(8)}</p>`+r.rows.map((v,i)=>`<div class="panel"><input id="rn${i}" value="${esc(v.name)}"><input id="ra${i}" inputmode="decimal" value="${(v.amount/100).toFixed(2)}"><select id="rc${i}">${opts(cats(),v.cat)}</select><label><input id="rk${i}" type="checkbox" checked style="width:auto"> ${t(7)}</label></div>`).join('')+(r.rows.length?`<button onclick="commitReceipt(${r.rows.length})">${x(6)}</button>`:x(11));}
 function commitReceipt(n){let rows=[];for(let i=0;i<n;i++){if(!$('rk'+i).checked)continue;let name=$('rn'+i).value.trim(),amount=Math.round(num($('ra'+i).value)*100);if(!name||!Number.isSafeInteger(amount)||amount<=0){alert(t(37));return}rows.push({id:id(),name,amount,cat:Number($('rc'+i).value),date:$('date').value||today(),store:$('store').value,qty:1,shop:true,income:false})}if(rows.length&&confirm(x(6)+' · '+money(rows.reduce((a,r)=>a+r.amount,0))+'?')){db.rows.push(...rows);save();render()}}
 function clearProduct(){stop();edit=null;render()}
-
 async function ocr(file,receipt){
 if(!file)return;
 stop();
