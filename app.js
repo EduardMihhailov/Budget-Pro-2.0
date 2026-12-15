@@ -240,12 +240,18 @@ function ui34ru(){return ['Единица измерения','Штуки','Ки
 function label34(r,texts,code){
  const known=db.products?.['b:'+code]||db.products?.[productKey(code)];
  const text=texts.join('\n');
- const pc=/(?:€|eur)\s*\/?\s*(?:kpl|kappale|pcs?|tk|шт\.?)(?![a-zа-я])/i;
- const kg=/(?:€|eur)\s*\/?\s*(?:kg|k9)(?![a-z])/i;
- let mode=pc.test(text)&&!kg.test(text)?'pc':kg.test(text)&&!pc.test(text)?'kg':pc.test(text)&&kg.test(text)?'':known?.mode||'';
- let prices=[...new Set([...text.matchAll(/(\d+[,.]\d{2})\s*(?:€|eur)\s*\/?\s*(?:kpl|kappale|pcs?|tk|шт\.?)(?![a-zа-я])/gi)].map(m=>num(m[1])))];
- if(mode==='pc'){r.weight='';r.unit='';r.price=prices.length===1?prices[0]:null;r.total=r.price;}
- if(mode==='kg'&&!kg.test(text)&&!r.weight)mode='';
+ const pc=/(?:€|eur|[eE])\s*\/?\s*(?:kpl|kappale|pcs?|tk|шт\.?)(?![a-zа-я])|\/\s*kpl\b/i;
+ const kg=/(?:€|eur|[eE])\s*\/?\s*(?:kg|k9)(?![a-z])|\/\s*kg\b/i;
+ const piece=/(?<![\d.,])(\d{1,4})\s*[,.]\s*(\d{2})(?!\d)\s*(?:€|eur|[eE])?\s*\/?\s*(?:kpl|kappale|pcs?|tk|шт\.?)(?![a-zа-я])/gi;
+ const prices=[...new Set(texts.flatMap(v=>[...v.matchAll(piece)].map(m=>Number(m[1]+'.'+m[2]))).filter(v=>v>0))];
+ let hasPC=pc.test(text)||prices.length>0, hasKG=kg.test(text);
+ let mode=hasPC&&!hasKG?'pc':hasKG&&!hasPC?'kg':hasPC&&hasKG?'':known?.mode||'';
+ if(mode==='pc'){
+   let fallback=[...new Set(texts.flatMap(v=>[...v.matchAll(/(?<![\d.,])(\d{1,4})\s*[,.]\s*(\d{2})(?!\d)\s*(?:€|eur)(?!\s*\/?\s*(?:kg|k9)\b)/gi)].map(m=>Number(m[1]+'.'+m[2]))).filter(v=>v>0))];
+   r.price=prices.length===1?prices[0]:prices.length===0&&fallback.length===1?fallback[0]:null;
+   r.weight='';r.unit='';r.total=r.price;
+ }
+ if(mode==='kg'&&!hasKG&&!r.weight)mode='';
  if(!mode){r.weight='';r.unit='';r.total=null;}
  if(!r.name)r.name=text.split('\n').map(v=>v.trim()).find(v=>/[a-zäö]{4}/i.test(v)&&/pizza|pitsa/i.test(v))||'';
  return {...r,mode,known};
