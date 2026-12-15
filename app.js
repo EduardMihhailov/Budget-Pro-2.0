@@ -210,8 +210,8 @@ $('qty').value=r.mode==='pc'?r.qty:1;
 if(r.known) $('cat').value=r.known.cat;
 mode34();
 }
-let diagnostic='Budget Pro 3.6\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
-$('status').textContent='Budget Pro 3.6 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
+let diagnostic='Budget Pro 3.7\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+results.map((d,i)=>'OCR '+(i+1)+':\n'+d.text).join('\n\n')+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 3.7 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
 let details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');summary.textContent='Подробности OCR';body.textContent=diagnostic;details.append(summary,body);$('status').append(details);
 }catch(e){
 if(job===ocrEpoch32&&$('status')===statusNode)$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
@@ -264,12 +264,28 @@ function label34(r,texts,code,zones){
  function pick(k,min=1){let a=[...votes[k]].sort((a,b)=>b[1].size-a[1].size);return a.length&&a[0][1].size>=min&&(!a[1]||a[0][1].size>a[1][1].size)?a[0][0]:null;}
  let mode=hasPC&&!hasKG?'pc':hasKG&&!hasPC?'kg':hasPC&&hasKG?'':known?.mode||(r.weight?'kg':'');
  let qty=pick('qty')||1, weight=pick('weight')||Number(r.weight)||null;
- let unit=pick(mode==='kg'?'kg':'pc'), total=pick('total');
- if(zones){let z=numeric29(zones.values[2]||'',2);if(total===null&&z.length===1&&(z[0]===unit||votes.bare.has(z[0])||votes.total.has(z[0])))total=z[0];}
- if(mode==='kg'&&unit===null)unit=Number(r.unit)||null;
- if(total===null&&mode==='pc'&&qty===1)total=unit??pick('bare',2);
- if(total===null&&unit!==null&&(mode==='pc'||weight))total=Math.round(unit*(mode==='pc'?qty:weight)*100)/100;
+ let unit=pick(mode==='kg'?'kg':'pc'), total=null, warning='';
+ const count=mode==='pc'?qty:weight;
+ const totals=votes.total, units=votes[mode==='kg'?'kg':'pc'];
+ const calc=(u)=>Math.round(u*count*100)/100;
+ const matches=[...units.keys()].filter(u=>count&&totals.has(calc(u)));
+ if(matches.length===1){unit=matches[0];total=calc(unit);}
+ else if(matches.length>1){warning='Несколько вариантов цены. Проверьте этикетку.';}
+ else if(unit!==null&&count){
+   total=calc(unit);
+   if(totals.size&&!totals.has(total)){
+     warning='Цена за единицу и итог не совпадают. Проверьте сумму вручную.';
+     if(units.get(unit).size<2)total=null;
+   }
+ }else if(units.size===0){
+   total=pick('total',2);
+   if(total===null&&mode==='pc'&&qty===1&&!totals.size)total=pick('bare',2);
+ }
+ if(votes.qty.size>1&&pick('qty')===null){total=null;warning='Уточните количество.';}
+ if(mode==='kg'&&votes.weight.size>1&&pick('weight')===null){total=null;warning='Уточните вес.';}
  if(!mode)total=null;
+ if(total===null&&!warning)warning='Цена не подтверждена. Введите её вручную.';
+ r.warning=warning;
  if(!r.name)r.name=texts.join('\n').split('\n').map(v=>v.trim()).find(v=>/pizza|pitsa/i.test(v))||'';
  return {...r,mode,known,qty,weight:mode==='kg'?weight||'':'',unit:mode==='kg'?unit||'':'',price:mode==='pc'&&total!==null?total/qty:null,total};
 }
