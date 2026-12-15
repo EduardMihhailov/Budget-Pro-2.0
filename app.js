@@ -119,6 +119,25 @@ r.total=calc;
 r.warning=warning;return r;
 }
 
+
+let photo38=null;
+function controls38(){
+ const labels=({fi:['Kuvan suurennus','Kontrasti','Terävyys','Tunnista uudelleen'],et:['Suurendus','Kontrast','Teravus','Tuvasta uuesti']})[lang()]||['Увеличение','Контрастность','Резкость','Распознать повторно'];
+ return `<div id="adjust38">${labels.slice(0,3).map((v,i)=>`<label>${v} <output id="out38${i}">${[1,1.3,0.4][i]}</output><input id="adj38${i}" type="range" min="${[1,0.8,0][i]}" max="${[3,2.5,1.5][i]}" step="0.1" value="${[1,1.3,0.4][i]}" oninput="adjust38()"></label>`).join('')}<canvas id="photoPreview38" style="width:100%;height:auto" hidden></canvas><button type="button" onclick="if(photo38)ocr(photo38,false)">${labels[3]}</button></div>`;
+}
+function enhance38(c,z=1,contrast=1.3,sharp=.4){
+ let a=document.createElement('canvas'), scale=Math.min(z,2600/Math.max(c.width,c.height));
+ a.width=Math.max(1,Math.round(c.width*scale));a.height=Math.max(1,Math.round(c.height*scale));
+ let g=a.getContext('2d');g.drawImage(c,0,0,a.width,a.height);
+ let d=g.getImageData(0,0,a.width,a.height), p=d.data, w=a.width,h=a.height, gray=new Float32Array(w*h);
+ for(let i=0;i<gray.length;i++)gray[i]=.299*p[i*4]+.587*p[i*4+1]+.114*p[i*4+2];
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=y*w+x,v=gray[i];if(x>0&&x<w-1&&y>0&&y<h-1)v+=sharp*(4*v-gray[i-1]-gray[i+1]-gray[i-w]-gray[i+w]);v=(v-128)*contrast+128;p[i*4]=p[i*4+1]=p[i*4+2]=v;}
+ g.putImageData(d,0,0);return a;
+}
+let source38=null;
+function settings38(){return [0,1,2].map((i)=>Number($('adj38'+i)?.value||[1,1.3,.4][i]));}
+function adjust38(){let a=settings38();a.forEach((v,i)=>{if($('out38'+i))$('out38'+i).textContent=v;});if(!source38)return;let c=enhance38(source38,...a),p=$('photoPreview38');if(!p)return;p.hidden=false;p.width=c.width;p.height=c.height;p.getContext('2d').drawImage(c,0,0);}
+
 async function ocr(file,receipt){
 if(!file)return;
 stop();
@@ -138,7 +157,8 @@ c.width=Math.round(img.width*scale);
 c.height=Math.round(img.height*scale);
 let ctx=c.getContext('2d');
 ctx.drawImage(img,0,0,c.width,c.height);
-let photoCode=receipt?'':await decodePhoto32(c);
+if(!receipt){photo38=file;source38=c;adjust38();}
+ let photoCode=receipt?'':await decodePhoto32(c);
 if(job!==ocrEpoch32||$('status')!==statusNode)return;
 worker=await Tesseract.createWorker('fin+eng',1);
 let results=[],zones=null;
@@ -168,6 +188,8 @@ await read(c,6,{left,top,width:right-left,height:bottom-top});
 stage='Повторное чтение текста';
 if(job!==ocrEpoch32||$('status')!==statusNode)return;statusNode.textContent=stage;
 await read(c,6);
+ await read(enhance38(c,...settings38()),11);
+ await read(enhance38(c,2,1.6,.65),6);
 if(paper.found)await read(original32,11);
 }
 if(!receipt&&paper.found&&c.width>c.height){
@@ -178,7 +200,7 @@ let top=await read(region29(c,0,0,1,.31),6);
 await worker.setParameters({tessedit_char_whitelist:'0123456789,.',tessedit_pageseg_mode:'7'});
 let values=[];
 for(let rect of [[.72,.38,.26,.15],[.70,.52,.28,.13],[.65,.63,.33,.23]]){
-let d=(await worker.recognize(region29(c,...rect))).data;values.push(d.text||'');}
+let d=(await worker.recognize(enhance38(region29(c,...rect),3,1.5,.5))).data;values.push(d.text||'');}
 zones={top:parseLabel(top.text),values,verified:verified29(numeric29(values[1],3),numeric29(values[0],2),numeric29(values[2],2))};
 }}
 if(tab!==1||job!==ocrEpoch32||$('status')!==statusNode)return;
@@ -210,8 +232,8 @@ $('qty').value=r.mode==='pc'?r.qty:1;
 if(r.known) $('cat').value=r.known.cat;
 mode34();
 }
-let diagnostic='Budget Pro 3.7\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+results.map((d,i)=>'OCR '+(i+1)+':\n'+d.text).join('\n\n')+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
-$('status').textContent='Budget Pro 3.7 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
+let diagnostic='Budget Pro 3.8\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+results.map((d,i)=>'OCR '+(i+1)+':\n'+d.text).join('\n\n')+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 3.8 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
 let details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');summary.textContent='Подробности OCR';body.textContent=diagnostic;details.append(summary,body);$('status').append(details);
 }catch(e){
 if(job===ocrEpoch32&&$('status')===statusNode)$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
@@ -264,35 +286,26 @@ function label34(r,texts,code,zones){
  function pick(k,min=1){let a=[...votes[k]].sort((a,b)=>b[1].size-a[1].size);return a.length&&a[0][1].size>=min&&(!a[1]||a[0][1].size>a[1][1].size)?a[0][0]:null;}
  let mode=hasPC&&!hasKG?'pc':hasKG&&!hasPC?'kg':hasPC&&hasKG?'':known?.mode||(r.weight?'kg':'');
  let qty=pick('qty')||1, weight=pick('weight')||Number(r.weight)||null;
- let unit=pick(mode==='kg'?'kg':'pc'), total=null, warning='';
- const count=mode==='pc'?qty:weight;
- const totals=votes.total, units=votes[mode==='kg'?'kg':'pc'];
- const calc=(u)=>Math.round(u*count*100)/100;
- const matches=[...units.keys()].filter(u=>count&&totals.has(calc(u)));
- if(matches.length===1){unit=matches[0];total=calc(unit);}
- else if(matches.length>1){warning='Несколько вариантов цены. Проверьте этикетку.';}
- else if(unit!==null&&count){
-   total=calc(unit);
-   if(totals.size&&!totals.has(total)){
-     warning='Цена за единицу и итог не совпадают. Проверьте сумму вручную.';
-     if(units.get(unit).size<2)total=null;
-   }
- }else if(units.size===0){
-   total=pick('total',2);
-   if(total===null&&mode==='pc'&&qty===1&&!totals.size)total=pick('bare',2);
+ let unit=pick(mode==='kg'?'kg':'pc'), total=pick('total');
+ if(zones){let z=numeric29(zones.values[2]||'',2);if(total===null&&z.length===1&&(z[0]===unit||votes.bare.has(z[0])||votes.total.has(z[0])))total=z[0];}
+ if(mode==='kg'&&unit===null)unit=Number(r.unit)||null;
+ if(total===null&&mode==='pc'&&qty===1)total=unit??pick('bare',2);
+ if(total===null&&unit!==null&&(mode==='pc'||weight))total=Math.round(unit*(mode==='pc'?qty:weight)*100)/100;
+ if(mode&&unit!==null&&(mode==='pc'||weight)){
+ let calc=Math.round(unit*(mode==='pc'?qty:weight)*100)/100;
+ if(total!==null&&Math.abs(total-calc)>.01){
+ r.warning='Цена за единицу и итог не совпадают. Сверьте с этикеткой.';
+ if(votes[mode].get(unit)?.size>=2)total=calc;else total=null;
  }
- if(votes.qty.size>1&&pick('qty')===null){total=null;warning='Уточните количество.';}
- if(mode==='kg'&&votes.weight.size>1&&pick('weight')===null){total=null;warning='Уточните вес.';}
+ }
  if(!mode)total=null;
- if(total===null&&!warning)warning='Цена не подтверждена. Введите её вручную.';
- r.warning=warning;
  if(!r.name)r.name=texts.join('\n').split('\n').map(v=>v.trim()).find(v=>/pizza|pitsa/i.test(v))||'';
  return {...r,mode,known,qty,weight:mode==='kg'?weight||'':'',unit:mode==='kg'?unit||'':'',price:mode==='pc'&&total!==null?total/qty:null,total};
 }
 const shopBase34=shop, addBase34=add, lookupBase34=lookup;
 shop=function(){
  let r=edit||{}, mode=r.mode||(r.weight?'kg':'');
- let html=shopBase34();
+ let html=shopBase34().replace('<div id="status"',controls38()+'<div id="status"');
  html=html.replace('<label>'+x(2),`<label>${ui34()[0]}<select id="mode34" onchange="mode34(true)"><option value="">${ui34()[3]}</option><option value="pc" ${mode==='pc'?'selected':''}>${ui34()[1]}</option><option value="kg" ${mode==='kg'?'selected':''}>${ui34()[2]}</option></select></label><label>${x(2)}`);
  html=html.replace('id="qty" type="number"','id="qty" oninput="preview34()" type="number"').replace('id="amount" inputmode','id="amount" oninput="preview34()" inputmode');
  html=html.replace(t(edit?38:7)+'</button>',(edit?t(38):ui34()[9])+'</button>');
@@ -329,6 +342,6 @@ add=function(e,shopMode){
 function editCart34(i){cartEdit34=i;edit=db.cart[i];render();$('name').focus();}
 function removeCart34(i){db.cart.splice(i,1);cartEdit34=null;edit=null;save();render();}
 function checkout34(){if(!db.cart?.length)return;if(!confirm(ui34()[5]+' · '+money(db.cart.reduce((a,r)=>a+r.amount,0))+'?'))return;db.rows.push(...db.cart);db.cart=[];cartEdit34=null;edit=null;save();render();}
-const clearBase34=clearProduct;clearProduct=function(){cartEdit34=null;clearBase34();};
-const goBase34=go;go=function(n){cartEdit34=null;goBase34(n);};
+const clearBase34=clearProduct;clearProduct=function(){cartEdit34=null;photo38=null;source38=null;clearBase34();};
+const goBase34=go;go=function(n){cartEdit34=null;photo38=null;source38=null;goBase34(n);};
 const layout31=document.createElement('style');layout31.textContent='#app,#app section,#app form,#app label,#app input,#app select,#app details,#app #status{min-width:0;max-width:100%;box-sizing:border-box} #app #status{overflow-wrap:anywhere;white-space:pre-wrap} #app details{overflow-wrap:anywhere} #app input[type=file]{width:100%}';document.head.append(layout31);render();if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
