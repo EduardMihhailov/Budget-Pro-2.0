@@ -120,23 +120,36 @@ r.warning=warning;return r;
 }
 
 
-let photo38=null;
-function controls38(){
- const labels=({fi:['Kuvan suurennus','Kontrasti','Terävyys','Tunnista uudelleen'],et:['Suurendus','Kontrast','Teravus','Tuvasta uuesti']})[lang()]||['Увеличение','Контрастность','Резкость','Распознать повторно'];
- return `<div id="adjust38">${labels.slice(0,3).map((v,i)=>`<label>${v} <output id="out38${i}">${[1,1.3,0.4][i]}</output><input id="adj38${i}" type="range" min="${[1,0.8,0][i]}" max="${[3,2.5,1.5][i]}" step="0.1" value="${[1,1.3,0.4][i]}" oninput="adjust38()"></label>`).join('')}<canvas id="photoPreview38" style="width:100%;height:auto" hidden></canvas><button type="button" onclick="if(photo38)ocr(photo38,false)">${labels[3]}</button></div>`;
+// Budget Pro 3.9: independent character crops and explicit price confirmation.
+async function digits39(worker,canvas,word){
+ const b=word.bbox, raw=word.text.trim();
+ if(!/^\d{1,5}[,.]\d{2}$/.test(raw)||!b)return null;
+ const w=b.x1-b.x0,h=b.y1-b.y0;if(w<8||h<8)return null;
+ const a=document.createElement('canvas');a.width=w;a.height=h;
+ const g=a.getContext('2d');g.drawImage(canvas,b.x0,b.y0,w,h,0,0,w,h);
+ const d=g.getImageData(0,0,w,h).data,cols=[];
+ for(let x=0;x<w;x++){let n=0;for(let y=0;y<h;y++){let i=(y*w+x)*4;if((d[i]+d[i+1]+d[i+2])/3<145)n++;}cols.push(n);}
+ let spans=[],start=-1;
+ for(let x=0;x<=w;x++){if(x<w&&cols[x]>0){if(start<0)start=x;}else if(start>=0){spans.push([start,x]);start=-1;}}
+ if(spans.length!==raw.length)return null;
+ let out='';
+ for(let i=0;i<spans.length;i++){
+ if(/[,.]/.test(raw[i])){out+='.';continue;}
+ let [l,r]=spans[i],z=document.createElement('canvas');z.width=(r-l)*3+24;z.height=h*3+24;
+ let q=z.getContext('2d');q.fillStyle='white';q.fillRect(0,0,z.width,z.height);q.drawImage(a,l,0,r-l,h,12,12,(r-l)*3,h*3);
+ await worker.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'10'});
+ let v=(await worker.recognize(z)).data.text.trim();if(!/^\d$/.test(v))return null;out+=v;
+ }
+ return Number(out);
 }
-function enhance38(c,z=1,contrast=1.3,sharp=.4){
- let a=document.createElement('canvas'), scale=Math.min(z,2600/Math.max(c.width,c.height));
- a.width=Math.max(1,Math.round(c.width*scale));a.height=Math.max(1,Math.round(c.height*scale));
- let g=a.getContext('2d');g.drawImage(c,0,0,a.width,a.height);
- let d=g.getImageData(0,0,a.width,a.height), p=d.data, w=a.width,h=a.height, gray=new Float32Array(w*h);
- for(let i=0;i<gray.length;i++)gray[i]=.299*p[i*4]+.587*p[i*4+1]+.114*p[i*4+2];
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=y*w+x,v=gray[i];if(x>0&&x<w-1&&y>0&&y<h-1)v+=sharp*(4*v-gray[i-1]-gray[i+1]-gray[i-w]-gray[i+w]);v=(v-128)*contrast+128;p[i*4]=p[i*4+1]=p[i*4+2]=v;}
- g.putImageData(d,0,0);return a;
+function confirm39(r,canvas){
+ const host=$('status'),panel=document.createElement('div');
+ const img=document.createElement('img');img.src=canvas.toDataURL('image/jpeg',.85);img.style.cssText='width:100%;max-width:600px;height:auto';panel.append(img);
+ const msg=document.createElement('p');msg.textContent='Сверьте цену с фотографией. OCR: '+(r.total==null?'не определена':r.total.toFixed(2)+' €');panel.append(msg);
+ const input=document.createElement('input');input.inputMode='decimal';input.placeholder='Подтвердите цену '+(r.mode==='pc'?'за штуку':'за весь вес');input.value=r.mode==='pc'?(r.price??''):(r.total??'');panel.append(input);
+ const btn=document.createElement('button');btn.type='button';btn.textContent='Подтвердить цену';btn.onclick=()=>{let n=num(input.value);if(!Number.isFinite(n)||n<=0)return;if($('mode34').value!==r.mode){alert('Выберите единицу и введите цену вручную');return;}$('amount').value=n.toFixed(2);preview34();panel.remove();};panel.append(btn);host.append(panel);
+ $('amount').value='';preview34();
 }
-let source38=null;
-function settings38(){return [0,1,2].map((i)=>Number($('adj38'+i)?.value||[1,1.3,.4][i]));}
-function adjust38(){let a=settings38();a.forEach((v,i)=>{if($('out38'+i))$('out38'+i).textContent=v;});if(!source38)return;let c=enhance38(source38,...a),p=$('photoPreview38');if(!p)return;p.hidden=false;p.width=c.width;p.height=c.height;p.getContext('2d').drawImage(c,0,0);}
 
 async function ocr(file,receipt){
 if(!file)return;
@@ -157,8 +170,7 @@ c.width=Math.round(img.width*scale);
 c.height=Math.round(img.height*scale);
 let ctx=c.getContext('2d');
 ctx.drawImage(img,0,0,c.width,c.height);
-if(!receipt){photo38=file;source38=c;adjust38();}
- let photoCode=receipt?'':await decodePhoto32(c);
+let photoCode=receipt?'':await decodePhoto32(c);
 if(job!==ocrEpoch32||$('status')!==statusNode)return;
 worker=await Tesseract.createWorker('fin+eng',1);
 let results=[],zones=null;
@@ -173,7 +185,7 @@ return r.data;
 }
 stage='Поиск текста этикетки';
 if(job!==ocrEpoch32||$('status')!==statusNode)return;statusNode.textContent=stage;
-let full=await read(c,11);
+let full=await read(c,11); let digitLog=[];
 if(!receipt){
 let words=(full.words||[]).filter(w=>w.confidence>=45&&/[a-z0-9äö]/i.test(w.text));
 if(words.length>=3){
@@ -188,8 +200,6 @@ await read(c,6,{left,top,width:right-left,height:bottom-top});
 stage='Повторное чтение текста';
 if(job!==ocrEpoch32||$('status')!==statusNode)return;statusNode.textContent=stage;
 await read(c,6);
- await read(enhance38(c,...settings38()),11);
- await read(enhance38(c,2,1.6,.65),6);
 if(paper.found)await read(original32,11);
 }
 if(!receipt&&paper.found&&c.width>c.height){
@@ -200,7 +210,7 @@ let top=await read(region29(c,0,0,1,.31),6);
 await worker.setParameters({tessedit_char_whitelist:'0123456789,.',tessedit_pageseg_mode:'7'});
 let values=[];
 for(let rect of [[.72,.38,.26,.15],[.70,.52,.28,.13],[.65,.63,.33,.23]]){
-let d=(await worker.recognize(enhance38(region29(c,...rect),3,1.5,.5))).data;values.push(d.text||'');}
+let d=(await worker.recognize(region29(c,...rect))).data;values.push(d.text||'');}
 zones={top:parseLabel(top.text),values,verified:verified29(numeric29(values[1],3),numeric29(values[0],2),numeric29(values[2],2))};
 }}
 if(tab!==1||job!==ocrEpoch32||$('status')!==statusNode)return;
@@ -216,6 +226,16 @@ let agreed=[...votes].filter(([v,n])=>n>=2);
 if(agreed.length===1){r.unit=agreed[0][0];r.inferred=true;if(r.weight!==''){let calc=Math.round(r.weight*r.unit*100)/100;let totals=ranked.map(a=>a.p.total).filter(v=>v!=null);if(totals.every(v=>Math.abs(v-calc)<=.01))r.total=calc;}}
 }
 if(!receipt){r=finishLabel31(r,zones,ranked);r=label34(r,results.map(d=>d.text),photoCode,zones);if(photoCode){$('barcode').value=photoCode;let known=db.products?.[productKey(photoCode)];if(known){r.name=known.name;r.store=known.store||r.store;}}else $('barcode').value='';$('name').value='';$('store').value='';}
+
+if(!receipt){
+ const target=r.mode==='pc'?r.price:r.total;
+ if(target!=null){
+ const candidates=(full.words||[]).filter(w=>/^\d{1,5}[,.]\d{2}$/.test(w.text.trim())&&Math.abs(num(w.text)-target)<.005).slice(0,2);
+ for(const w of candidates){try{let v=await digits39(worker,c,w);if(v!=null)digitLog.push(v);}catch{}}
+ if(digitLog.length&&digitLog.some(v=>Math.abs(v-target)>.005))r.warning='Цифры не совпадают — подтвердите цену вручную';
+ }
+ if(job!==ocrEpoch32||$('status')!==statusNode)return;
+}
 if(r.store)$('store').value=r.store;
 if(receipt){
 receiptPreview(best.d.text);
@@ -232,9 +252,9 @@ $('qty').value=r.mode==='pc'?r.qty:1;
 if(r.known) $('cat').value=r.known.cat;
 mode34();
 }
-let diagnostic='Budget Pro 3.8\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+results.map((d,i)=>'OCR '+(i+1)+':\n'+d.text).join('\n\n')+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
-$('status').textContent='Budget Pro 3.8 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
-let details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');summary.textContent='Подробности OCR';body.textContent=diagnostic;details.append(summary,body);$('status').append(details);
+let diagnostic='Budget Pro 3.9\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 3.9 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
+let details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');summary.textContent='Подробности OCR';body.textContent=diagnostic;details.append(summary,body);$('status').append(details);if(!receipt){body.textContent+='\nОтдельные цифры: '+(digitLog.join(' / ')||'не удалось выделить');confirm39(r,c);}
 }catch(e){
 if(job===ocrEpoch32&&$('status')===statusNode)$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
 }finally{
@@ -291,13 +311,6 @@ function label34(r,texts,code,zones){
  if(mode==='kg'&&unit===null)unit=Number(r.unit)||null;
  if(total===null&&mode==='pc'&&qty===1)total=unit??pick('bare',2);
  if(total===null&&unit!==null&&(mode==='pc'||weight))total=Math.round(unit*(mode==='pc'?qty:weight)*100)/100;
- if(mode&&unit!==null&&(mode==='pc'||weight)){
- let calc=Math.round(unit*(mode==='pc'?qty:weight)*100)/100;
- if(total!==null&&Math.abs(total-calc)>.01){
- r.warning='Цена за единицу и итог не совпадают. Сверьте с этикеткой.';
- if(votes[mode].get(unit)?.size>=2)total=calc;else total=null;
- }
- }
  if(!mode)total=null;
  if(!r.name)r.name=texts.join('\n').split('\n').map(v=>v.trim()).find(v=>/pizza|pitsa/i.test(v))||'';
  return {...r,mode,known,qty,weight:mode==='kg'?weight||'':'',unit:mode==='kg'?unit||'':'',price:mode==='pc'&&total!==null?total/qty:null,total};
@@ -305,7 +318,7 @@ function label34(r,texts,code,zones){
 const shopBase34=shop, addBase34=add, lookupBase34=lookup;
 shop=function(){
  let r=edit||{}, mode=r.mode||(r.weight?'kg':'');
- let html=shopBase34().replace('<div id="status"',controls38()+'<div id="status"');
+ let html=shopBase34();
  html=html.replace('<label>'+x(2),`<label>${ui34()[0]}<select id="mode34" onchange="mode34(true)"><option value="">${ui34()[3]}</option><option value="pc" ${mode==='pc'?'selected':''}>${ui34()[1]}</option><option value="kg" ${mode==='kg'?'selected':''}>${ui34()[2]}</option></select></label><label>${x(2)}`);
  html=html.replace('id="qty" type="number"','id="qty" oninput="preview34()" type="number"').replace('id="amount" inputmode','id="amount" oninput="preview34()" inputmode');
  html=html.replace(t(edit?38:7)+'</button>',(edit?t(38):ui34()[9])+'</button>');
@@ -342,6 +355,6 @@ add=function(e,shopMode){
 function editCart34(i){cartEdit34=i;edit=db.cart[i];render();$('name').focus();}
 function removeCart34(i){db.cart.splice(i,1);cartEdit34=null;edit=null;save();render();}
 function checkout34(){if(!db.cart?.length)return;if(!confirm(ui34()[5]+' · '+money(db.cart.reduce((a,r)=>a+r.amount,0))+'?'))return;db.rows.push(...db.cart);db.cart=[];cartEdit34=null;edit=null;save();render();}
-const clearBase34=clearProduct;clearProduct=function(){cartEdit34=null;photo38=null;source38=null;clearBase34();};
-const goBase34=go;go=function(n){cartEdit34=null;photo38=null;source38=null;goBase34(n);};
+const clearBase34=clearProduct;clearProduct=function(){cartEdit34=null;clearBase34();};
+const goBase34=go;go=function(n){cartEdit34=null;goBase34(n);};
 const layout31=document.createElement('style');layout31.textContent='#app,#app section,#app form,#app label,#app input,#app select,#app details,#app #status{min-width:0;max-width:100%;box-sizing:border-box} #app #status{overflow-wrap:anywhere;white-space:pre-wrap} #app details{overflow-wrap:anywhere} #app input[type=file]{width:100%}';document.head.append(layout31);render();if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
