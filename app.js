@@ -120,37 +120,60 @@ r.warning=warning;return r;
 }
 
 
-// Budget Pro 3.9: independent character crops and explicit price confirmation.
-async function digits39(worker,canvas,word){
- const b=word.bbox, raw=word.text.trim();
- if(!/^\d{1,5}[,.]\d{2}$/.test(raw)||!b)return null;
- const w=b.x1-b.x0,h=b.y1-b.y0;if(w<8||h<8)return null;
- const a=document.createElement('canvas');a.width=w;a.height=h;
- const g=a.getContext('2d');g.drawImage(canvas,b.x0,b.y0,w,h,0,0,w,h);
- const d=g.getImageData(0,0,w,h).data,cols=[];
- for(let x=0;x<w;x++){let n=0;for(let y=0;y<h;y++){let i=(y*w+x)*4;if((d[i]+d[i+1]+d[i+2])/3<145)n++;}cols.push(n);}
- let spans=[],start=-1;
- for(let x=0;x<=w;x++){if(x<w&&cols[x]>0){if(start<0)start=x;}else if(start>=0){spans.push([start,x]);start=-1;}}
- if(spans.length!==raw.length)return null;
- let out='';
- for(let i=0;i<spans.length;i++){
- if(/[,.]/.test(raw[i])){out+='.';continue;}
- let [l,r]=spans[i],z=document.createElement('canvas');z.width=(r-l)*3+24;z.height=h*3+24;
- let q=z.getContext('2d');q.fillStyle='white';q.fillRect(0,0,z.width,z.height);q.drawImage(a,l,0,r-l,h,12,12,(r-l)*3,h*3);
- await worker.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'10'});
- let v=(await worker.recognize(z)).data.text.trim();if(!/^\d$/.test(v))return null;out+=v;
- }
- return Number(out);
-}
-function confirm39(r,canvas){
- const host=$('status'),panel=document.createElement('div');
- const img=document.createElement('img');img.src=canvas.toDataURL('image/jpeg',.85);img.style.cssText='width:100%;max-width:600px;height:auto';panel.append(img);
- const msg=document.createElement('p');msg.textContent='Сверьте цену с фотографией. OCR: '+(r.total==null?'не определена':r.total.toFixed(2)+' €');panel.append(msg);
- const input=document.createElement('input');input.inputMode='decimal';input.placeholder='Подтвердите цену '+(r.mode==='pc'?'за штуку':'за весь вес');input.value=r.mode==='pc'?(r.price??''):(r.total??'');panel.append(input);
- const btn=document.createElement('button');btn.type='button';btn.textContent='Подтвердить цену';btn.onclick=()=>{let n=num(input.value);if(!Number.isFinite(n)||n<=0)return;if($('mode34').value!==r.mode){alert('Выберите единицу и введите цену вручную');return;}$('amount').value=n.toFixed(2);preview34();panel.remove();};panel.append(btn);host.append(panel);
- $('amount').value='';preview34();
-}
 
+// Budget Pro 4.0: independent bitmap matching, adjustable price crop.
+function bitmap40(canvas){
+ const g=canvas.getContext('2d'),w=canvas.width,h=canvas.height,d=g.getImageData(0,0,w,h).data;
+ let l=w,r=-1,t=h,b=-1;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=(y*w+x)*4;if((d[i]+d[i+1]+d[i+2])/3<150){l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);}}
+ if(r<l)return null;
+ const z=document.createElement('canvas');z.width=20;z.height=32;let q=z.getContext('2d');q.fillStyle='white';q.fillRect(0,0,20,32);q.drawImage(canvas,l,t,r-l+1,b-t+1,0,0,20,32);
+ let v=q.getImageData(0,0,20,32).data;return Array.from({length:640},(_,i)=>1-(v[i*4]+v[i*4+1]+v[i*4+2])/765);
+}
+let templates40;
+function match40(v){
+ if(!v)return null;
+ if(!templates40){templates40=[];for(let font of ['Arial','Helvetica','Verdana','Courier New','sans-serif','monospace'])for(let weight of ['400','700'])for(let n=0;n<10;n++){
+ let c=document.createElement('canvas');c.width=90;c.height=100;let g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,90,100);g.fillStyle='black';g.font=weight+' 76px '+font;g.fillText(String(n),8,80);templates40.push({n,v:bitmap40(c)});
+ }}
+ let scores=Array(10).fill(Infinity);
+ for(let t of templates40){let e=v.reduce((a,x,i)=>a+Math.abs(x-t.v[i]),0)/v.length;scores[t.n]=Math.min(scores[t.n],e);}
+ let rank=scores.map((e,n)=>({e,n})).sort((a,b)=>a.e-b.e);
+ return rank[0].e<.24&&rank[1].e-rank[0].e>.025?rank[0].n:null;
+}
+function process40(c,zoom=1,contrast=1.4,sharp=.5){
+ let z=document.createElement('canvas'),scale=Math.min(zoom,2600/Math.max(c.width,c.height));z.width=Math.max(1,Math.round(c.width*scale));z.height=Math.max(1,Math.round(c.height*scale));
+ let g=z.getContext('2d');g.drawImage(c,0,0,z.width,z.height);let d=g.getImageData(0,0,z.width,z.height),w=z.width,h=z.height,v=new Float32Array(w*h);
+ for(let i=0;i<v.length;i++)v[i]=Math.max(0,Math.min(255,((d.data[i*4]*.299+d.data[i*4+1]*.587+d.data[i*4+2]*.114)-128)*contrast+128));
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=y*w+x,a=v[i];if(x&&y&&x<w-1&&y<h-1)a+=sharp*(4*a-v[i-1]-v[i+1]-v[i-w]-v[i+w]);d.data[i*4]=d.data[i*4+1]=d.data[i*4+2]=a;}
+ g.putImageData(d,0,0);return z;
+}
+function readBitmap40(c){
+ let g=c.getContext('2d'),w=c.width,h=c.height,d=g.getImageData(0,0,w,h).data,spans=[],start=-1;
+ for(let x=0;x<=w;x++){let ink=false;if(x<w)for(let y=0;y<h;y++){let i=(y*w+x)*4;if(d[i]<145){ink=true;break;}}
+ if(ink&&start<0)start=x;if(!ink&&start>=0){spans.push([start,x]);start=-1;}}
+ let parts=spans.map(([l,r])=>{let top=h,b=-1;for(let x=l;x<r;x++)for(let y=0;y<h;y++)if(d[(y*w+x)*4]<145){top=Math.min(top,y);b=Math.max(b,y);}return {l,r,top,b,height:b-top+1};});
+ let max=Math.max(0,...parts.map(p=>p.height)),out='';
+ for(let p of parts){if(p.height<max*.38){if(p.b>h*.45)out+='.';continue;}let z=document.createElement('canvas');z.width=p.r-p.l;z.height=p.height;z.getContext('2d').drawImage(c,p.l,p.top,z.width,z.height,0,0,z.width,z.height);let n=match40(bitmap40(z));if(n===null)return null;out+=n;}
+ return /^\d{1,5}\.\d{2}$/.test(out)?Number(out):null;
+}
+function priceCrop40(c,b){let z=document.createElement('canvas');z.width=Math.max(1,b.x1-b.x0);z.height=Math.max(1,b.y1-b.y0);z.getContext('2d').drawImage(c,b.x0,b.y0,z.width,z.height,0,0,z.width,z.height);return z;}
+function confirm40(r,canvas,word,initial){
+ const host=$('status'),panel=document.createElement('div');panel.style.cssText='border:1px solid #888;padding:10px;border-radius:8px';
+ panel.innerHTML='<p>Budget Pro 4.0 — выделите только цену на фотографии двумя касаниями (верхний левый и нижний правый углы).</p>';
+ let preview=document.createElement('canvas');preview.width=canvas.width;preview.height=canvas.height;preview.style.cssText='width:100%;height:auto;touch-action:manipulation';panel.append(preview);
+ let box=word?.bbox||{x0:0,y0:0,x1:canvas.width,y1:canvas.height},first=null;
+ const draw=()=>{let g=preview.getContext('2d');g.drawImage(canvas,0,0);g.strokeStyle='#00cc66';g.lineWidth=Math.max(3,canvas.width/200);g.strokeRect(box.x0,box.y0,box.x1-box.x0,box.y1-box.y0);};
+ let controls=[];for(let [label,min,max,step,val] of [['Увеличение',1,3,.25,2],['Контраст',.5,3,.1,1.4],['Резкость',0,1.5,.1,.5]]){let l=document.createElement('label');l.textContent=label;let i=document.createElement('input');i.type='range';Object.assign(i,{min,max,step,value:val});l.append(i);panel.append(l);controls.push(i);}
+ let crop=document.createElement('canvas');crop.style.cssText='width:100%;max-height:240px;object-fit:contain;background:white';panel.append(crop);
+ const update=()=>{let z=process40(priceCrop40(canvas,box),...controls.map(i=>Number(i.value)));crop.width=z.width;crop.height=z.height;crop.getContext('2d').drawImage(z,0,0);};
+ controls.forEach(i=>i.oninput=update);
+ preview.onclick=e=>{let b=preview.getBoundingClientRect(),p={x:Math.round((e.clientX-b.left)*canvas.width/b.width),y:Math.round((e.clientY-b.top)*canvas.height/b.height)};if(!first){first=p;return;}if(Math.abs(p.x-first.x)>5&&Math.abs(p.y-first.y)>5){box={x0:Math.min(p.x,first.x),y0:Math.min(p.y,first.y),x1:Math.max(p.x,first.x),y1:Math.max(p.y,first.y)};draw();update();}first=null;};
+ let msg=document.createElement('p'),input=document.createElement('input');input.inputMode='decimal';input.placeholder='Цена за штуку / итог за вес';let original=r.mode==='pc'?r.price:r.total;
+ msg.textContent='Tesseract: '+(original??'—')+'; сравнение по форме цифр: '+(initial??'—');input.value=initial!=null&&original===initial?String(initial):'';panel.append(msg,input);
+ let btn=document.createElement('button');btn.type='button';btn.textContent='Распознать выделенную цену';btn.onclick=async()=>{btn.disabled=true;let worker;try{let independent=readBitmap40(crop);worker=await Tesseract.createWorker('eng',1);await worker.setParameters({tessedit_char_whitelist:'0123456789,.',tessedit_pageseg_mode:'7'});let text=(await worker.recognize(crop)).data.text.trim();let n=/^\d{1,5}[,.]\d{2}$/.test(text)?num(text):null;msg.textContent='Tesseract: '+(n??'—')+'; по форме: '+(independent??'—');input.value=n!==null&&n===independent?String(n):'';if(n!==null&&n!==independent){let pick=document.createElement('button');pick.type='button';pick.textContent='Выбрать '+n;pick.onclick=()=>input.value=n;panel.append(pick);}if(independent!==null&&n!==independent){let pick=document.createElement('button');pick.type='button';pick.textContent='Выбрать '+independent;pick.onclick=()=>input.value=independent;panel.append(pick);}}catch(e){msg.textContent='Ошибка OCR: '+e.message;}finally{if(worker)await worker.terminate().catch(()=>{});btn.disabled=false;}};panel.append(btn);
+ let apply=document.createElement('button');apply.type='button';apply.textContent='Подтвердить цену';apply.onclick=()=>{let n=num(input.value);if(!Number.isFinite(n)||n<=0||!$('mode34').value)return;$('amount').value=n.toFixed(2);preview34();panel.remove();};panel.append(apply);host.append(panel);$('amount').value='';preview34();draw();update();
+}
 async function ocr(file,receipt){
 if(!file)return;
 stop();
@@ -227,13 +250,12 @@ if(agreed.length===1){r.unit=agreed[0][0];r.inferred=true;if(r.weight!==''){let 
 }
 if(!receipt){r=finishLabel31(r,zones,ranked);r=label34(r,results.map(d=>d.text),photoCode,zones);if(photoCode){$('barcode').value=photoCode;let known=db.products?.[productKey(photoCode)];if(known){r.name=known.name;r.store=known.store||r.store;}}else $('barcode').value='';$('name').value='';$('store').value='';}
 
+let priceWord40=null, independent40=null;
 if(!receipt){
  const target=r.mode==='pc'?r.price:r.total;
- if(target!=null){
- const candidates=(full.words||[]).filter(w=>/^\d{1,5}[,.]\d{2}$/.test(w.text.trim())&&Math.abs(num(w.text)-target)<.005).slice(0,2);
- for(const w of candidates){try{let v=await digits39(worker,c,w);if(v!=null)digitLog.push(v);}catch{}}
- if(digitLog.length&&digitLog.some(v=>Math.abs(v-target)>.005))r.warning='Цифры не совпадают — подтвердите цену вручную';
- }
+ const candidates=(full.words||[]).filter(w=>w.bbox&&/^\d{1,5}[,.]\d{2}$/.test(w.text.trim()));
+ priceWord40=candidates.filter(w=>target!=null&&Math.abs(num(w.text)-target)<.005).sort((a,b)=>(b.bbox.y1-b.bbox.y0)-(a.bbox.y1-a.bbox.y0))[0]||null;
+ if(priceWord40){try{independent40=readBitmap40(process40(priceCrop40(c,priceWord40.bbox),2));}catch{}}
  if(job!==ocrEpoch32||$('status')!==statusNode)return;
 }
 if(r.store)$('store').value=r.store;
@@ -252,9 +274,9 @@ $('qty').value=r.mode==='pc'?r.qty:1;
 if(r.known) $('cat').value=r.known.cat;
 mode34();
 }
-let diagnostic='Budget Pro 3.9\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
-$('status').textContent='Budget Pro 3.9 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
-let details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');summary.textContent='Подробности OCR';body.textContent=diagnostic;details.append(summary,body);$('status').append(details);if(!receipt){body.textContent+='\nОтдельные цифры: '+(digitLog.join(' / ')||'не удалось выделить');confirm39(r,c);}
+let diagnostic='Budget Pro 4.0\n'+results.map((d,i)=>'Тест '+(i+1)+': '+Math.round(d.confidence)+'%').join('\n')+'\n'+(paper.found?'Этикетка обрезана':'Границы не найдены')+(zones?'\nПоля: '+zones.values.join(' / '):'')+'\n\n'+best.d.text+'\n\n'+(r.total==null?'Цена не определена':r.inferred?'Цена восстановлена по совпадению OCR. Проверьте вручную.':'Проверьте итоговую цену');
+$('status').textContent='Budget Pro 4.0 · '+(r.total==null?'Проверьте недостающие данные':r.warning||'Проверьте итоговую цену');
+let details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');summary.textContent='Подробности OCR';body.textContent=diagnostic;details.append(summary,body);$('status').append(details);if(!receipt){body.textContent+='\nНезависимое сравнение: '+(independent40??'не определено');confirm40(r,c,priceWord40,independent40);}
 }catch(e){
 if(job===ocrEpoch32&&$('status')===statusNode)$('status').textContent='Ошибка: '+stage+'\n'+(e?.message||String(e));
 }finally{
@@ -309,7 +331,8 @@ function label34(r,texts,code,zones){
  let unit=pick(mode==='kg'?'kg':'pc'), total=pick('total');
  if(zones){let z=numeric29(zones.values[2]||'',2);if(total===null&&z.length===1&&(z[0]===unit||votes.bare.has(z[0])||votes.total.has(z[0])))total=z[0];}
  if(mode==='kg'&&unit===null)unit=Number(r.unit)||null;
- if(total===null&&mode==='pc'&&qty===1)total=unit??pick('bare',2);
+ if(mode==='pc'&&unit!==null){let expected=Math.round(unit*qty*100)/100;if(total!==null&&Math.abs(total-expected)>.01)r.warning='Цена за штуку и итог не совпадают';total=expected;}
+ if(total===null&&mode==='pc'&&qty===1)total=pick('bare',2);
  if(total===null&&unit!==null&&(mode==='pc'||weight))total=Math.round(unit*(mode==='pc'?qty:weight)*100)/100;
  if(!mode)total=null;
  if(!r.name)r.name=texts.join('\n').split('\n').map(v=>v.trim()).find(v=>/pizza|pitsa/i.test(v))||'';
